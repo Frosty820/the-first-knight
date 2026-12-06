@@ -1,10 +1,17 @@
 import { Hono } from 'hono';
-import { context, redis, reddit } from '@devvit/web/server';
-import type {
-  DecrementResponse,
-  IncrementResponse,
-  InitResponse,
-} from '../../shared/api';
+import { context, reddit } from '@devvit/web/server';
+import type { TodayResponse, VoteRequest } from '../../shared/api';
+import {
+  cardForDay,
+  castVote,
+  catchUp,
+  currentDay,
+  fillVariants,
+  getStart,
+  myVote,
+  titleFor,
+  voteCounts,
+} from '../core/game';
 
 type ErrorResponse = {
   status: 'error';
@@ -13,81 +20,63 @@ type ErrorResponse = {
 
 export const api = new Hono();
 
-api.get('/init', async (c) => {
-  const { postId } = context;
+// Build the full "what should the player see?" response.
+async function buildToday(userId: string): Promise<TodayResponse> {
+  const start = await getStart();
+  const { knight, yesterday } = await catchUp(start);
+  const day = currentDay(start);
+  const card = fillVariants(cardForDay(day), day);
+  const counts = await voteCounts(day, card.choices.length);
+  const username = (await reddit.getCurrentUsername()) ?? 'anonymous';
 
-  if (!postId) {
-    console.error('API Init Error: postId not found in devvit context');
-    return c.json<ErrorResponse>(
-      {
-        status: 'error',
-        message: 'postId is required but missing from context',
-      },
-      400
-    );
+  return {
+    day,
+    card,
+    knight,
+    knightTitle: titleFor(knight),
+    voteCounts: counts,
+    totalVotes: counts.reduce((a, b) => a + b, 0),
+    myVote: await myVote(day, userId),
+    yesterday,
+    username,
+  };
+}
+
+api.get('/today', async (c) => {
+  const userId = context.userId;
+  if (!userId) {
+    return c.json<ErrorResponse>({ status: 'error', message: 'Not logged in' }, 400);
   }
-
   try {
-    const [count, username] = await Promise.all([
-      redis.get('count'),
-      reddit.getCurrentUsername(),
-    ]);
-
-    return c.json<InitResponse>({
-      type: 'init',
-      postId: postId,
-      count: count ? parseInt(count) : 0,
-      username: username ?? 'anonymous',
-    });
+    return c.json<TodayResponse>(await buildToday(userId));
   } catch (error) {
-    console.error(`API Init Error for post ${postId}:`, error);
-    let errorMessage = 'Unknown error during initialization';
-    if (error instanceof Error) {
-      errorMessage = `Initialization failed: ${error.message}`;
+    console.error('today error', error);
+    return c.json<ErrorResponse>({ status: 'error', message: 'Failed to load today' }, 400);
+  }
+});
+
+api.post('/vote', async (c) => {
+  const userId = context.userId;
+  if (!userId) {
+    return c.json<ErrorResponse>({ status: 'error', message: 'Not logged in' }, 400);
+  }
+  try {
+    const body = await c.req.json<VoteRequest>();
+    const start = await getStart();
+    const day = currentDay(start);
+    const card = cardForDay(day);
+
+    if (!Number.isInteger(body.choice) || body.choice < 0 || body.choice >= card.choices.length) {
+      return c.json<ErrorResponse>({ status: 'error', message: 'Invalid choice' }, 400);
     }
-    return c.json<ErrorResponse>(
-      { status: 'error', message: errorMessage },
-      400
-    );
+
+    const accepted = await castVote(day, userId, body.choice);
+    if (!accepted) {
+      return c.json<ErrorResponse>({ status: 'error', message: 'Already voted today' }, 400);
+    }
+    return c.json<TodayResponse>(await buildToday(userId));
+  } catch (error) {
+    console.error('vote error', error);
+    return c.json<ErrorResponse>({ status: 'error', message: 'Failed to vote' }, 400);
   }
-});
-
-api.post('/increment', async (c) => {
-  const { postId } = context;
-  if (!postId) {
-    return c.json<ErrorResponse>(
-      {
-        status: 'error',
-        message: 'postId is required',
-      },
-      400
-    );
-  }
-
-  const count = await redis.incrBy('count', 1);
-  return c.json<IncrementResponse>({
-    count,
-    postId,
-    type: 'increment',
-  });
-});
-
-api.post('/decrement', async (c) => {
-  const { postId } = context;
-  if (!postId) {
-    return c.json<ErrorResponse>(
-      {
-        status: 'error',
-        message: 'postId is required',
-      },
-      400
-    );
-  }
-
-  const count = await redis.incrBy('count', -1);
-  return c.json<DecrementResponse>({
-    count,
-    postId,
-    type: 'decrement',
-  });
 });
