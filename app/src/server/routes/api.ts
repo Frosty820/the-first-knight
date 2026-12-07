@@ -2,12 +2,14 @@ import { Hono } from 'hono';
 import { context, reddit } from '@devvit/web/server';
 import type { TodayResponse, VoteRequest } from '../../shared/api';
 import {
+  bumpStreak,
   cardForDay,
   castVote,
   catchUp,
   currentDay,
   fillVariants,
   getStart,
+  getStreak,
   myVote,
   titleFor,
   voteCounts,
@@ -37,6 +39,7 @@ async function buildToday(userId: string): Promise<TodayResponse> {
     voteCounts: counts,
     totalVotes: counts.reduce((a, b) => a + b, 0),
     myVote: await myVote(day, userId),
+    myStreak: await getStreak(userId),
     yesterday,
     username,
   };
@@ -66,6 +69,15 @@ api.post('/vote', async (c) => {
     const day = currentDay(start);
     const card = cardForDay(day);
 
+    // The client voted on a card from a previous day (the day ticked over
+    // while their screen was open). Reject so they can refresh instead.
+    if (body.day !== day) {
+      return c.json<ErrorResponse>(
+        { status: 'error', message: 'A new day has begun! Refresh for the new card.' },
+        400
+      );
+    }
+
     if (!Number.isInteger(body.choice) || body.choice < 0 || body.choice >= card.choices.length) {
       return c.json<ErrorResponse>({ status: 'error', message: 'Invalid choice' }, 400);
     }
@@ -74,6 +86,7 @@ api.post('/vote', async (c) => {
     if (!accepted) {
       return c.json<ErrorResponse>({ status: 'error', message: 'Already voted today' }, 400);
     }
+    await bumpStreak(day, userId);
     return c.json<TodayResponse>(await buildToday(userId));
   } catch (error) {
     console.error('vote error', error);

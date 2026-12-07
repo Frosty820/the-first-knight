@@ -6,7 +6,7 @@ import { redis } from '@devvit/web/server';
 import type { Card, Knight, Outcome, YesterdayResult } from '../../shared/api';
 import { cards, bosses, variants } from '../content/content';
 
-const DAY_MS = 24 * 60 * 60 * 1000;
+const DAY_MS = 60 * 1000; // TEST ONLY: 1-minute days. Revert to 24*60*60*1000 before upload.
 
 export const defaultKnight = (): Knight => ({
   name: 'Sir Snoo',
@@ -74,26 +74,39 @@ export async function getKnight(): Promise<Knight> {
 }
 
 export function titleFor(k: Knight): string {
-  const honour = k.honour >= 5 ? 'the Just' : k.honour <= -5 ? 'the Merciless' : '';
-  const courage = k.courage >= 5 ? 'the Bold' : k.courage <= -5 ? 'the Wary' : '';
-  if (k.honour >= 5 && k.courage <= -5) return 'the Kind Coward';
+  const honour = k.honour >= 3 ? 'the Just' : k.honour <= -3 ? 'the Merciless' : '';
+  const courage = k.courage >= 3 ? 'the Bold' : k.courage <= -3 ? 'the Wary' : '';
+  if (k.honour >= 3 && k.courage <= -3) return 'the Kind Coward';
   if (honour && courage) return `${honour} and ${courage}`;
   return honour || courage || 'the Undecided';
 }
 
-function applyOutcome(k: Knight, outcome: Outcome): void {
+// Apply an outcome's stat changes and return a human-readable summary
+// like "-2 HP, +15 gold, -2 courage" for the results banner.
+function applyOutcome(k: Knight, outcome: Outcome): string {
   const e = outcome.effects ?? {};
+  const changes: string[] = [];
+  for (const [stat, value] of Object.entries(e)) {
+    if (value) changes.push(`${value > 0 ? '+' : ''}${value} ${stat}`);
+  }
   k.hp += e.hp ?? 0;
   k.gold += e.gold ?? 0;
   k.str += e.str ?? 0;
   k.luck += e.luck ?? 0;
   k.honour += e.honour ?? 0;
   k.courage += e.courage ?? 0;
-  if (outcome.goldDouble) k.gold *= 2;
-  if (outcome.goldZero) k.gold = 0;
+  if (outcome.goldDouble) {
+    k.gold *= 2;
+    changes.push('gold doubled');
+  }
+  if (outcome.goldZero) {
+    k.gold = 0;
+    changes.push('all gold lost');
+  }
   k.gold = Math.max(0, k.gold);
   k.honour = Math.max(-10, Math.min(10, k.honour));
   k.courage = Math.max(-10, Math.min(10, k.courage));
+  return changes.join(', ');
 }
 
 // Deterministic d6: same day + choice always gives the same roll.
@@ -120,6 +133,21 @@ export async function castVote(day: number, userId: string, choice: number): Pro
 export async function myVote(day: number, userId: string): Promise<number | null> {
   const raw = await redis.get(`day:${day}:voted:${userId}`);
   return raw === undefined || raw === null ? null : parseInt(raw);
+}
+
+// ---- Voting streaks (the "come back tomorrow" hook) ----
+
+export async function getStreak(userId: string): Promise<number> {
+  return parseInt((await redis.get(`user:${userId}:streak`)) ?? '0');
+}
+
+// Called only when a vote is accepted: continue the streak if the player
+// voted yesterday too, otherwise restart it at 1.
+export async function bumpStreak(day: number, userId: string): Promise<void> {
+  const lastDay = parseInt((await redis.get(`user:${userId}:lastVoteDay`)) ?? '0');
+  const streak = lastDay === day - 1 ? (await getStreak(userId)) + 1 : 1;
+  await redis.set(`user:${userId}:streak`, String(streak));
+  await redis.set(`user:${userId}:lastVoteDay`, String(day));
 }
 
 // ---- Daily resolution ----
@@ -156,14 +184,22 @@ export async function resolveDay(day: number, knight: Knight): Promise<Yesterday
     outcome = { result: 'No votes came in. The knight camps quietly and the realm waits.' };
   }
 
-  applyOutcome(knight, outcome);
+  const effectsText = applyOutcome(knight, outcome);
 
   const result: YesterdayResult = {
     cardTitle: card.title,
     winningLabel: choice.label,
     resultText: outcome.result,
     winningPercent: total > 0 ? Math.round((counts[winning]! / total) * 100) : 0,
+    effectsText,
   };
+
+  // Mob-morality garnish: name the minority so the comments have something
+  // to argue about.
+  const losingPercent = 100 - result.winningPercent;
+  if (total > 1 && losingPercent > 0) {
+    result.resultText += ` The ${losingPercent}% who voted otherwise are suspiciously quiet in the comments today.`;
+  }
 
   // Death: record the obituary, then a new knight begins tomorrow.
   if (knight.hp <= 0) {

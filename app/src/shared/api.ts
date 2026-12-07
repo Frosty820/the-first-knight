@@ -54,6 +54,7 @@ export type YesterdayResult = {
   winningLabel: string;
   resultText: string;
   winningPercent: number;
+  effectsText?: string;
 };
 
 // Everything the client needs to draw today's screen.
@@ -65,10 +66,12 @@ export type TodayResponse = {
   voteCounts: number[];
   totalVotes: number;
   myVote: number | null;
+  myStreak: number;
   yesterday: YesterdayResult | null;
   username: string;
 };
 
 export type VoteRequest = {
   choice: number;
+  day: number; // the day the client thinks it is voting on (stale-screen guard)
 };
