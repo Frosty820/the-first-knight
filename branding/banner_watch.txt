@@ -1,0 +1,1 @@
+failed: Error: invalid size: '1920x384'; aspect ratio cannot exceed 3:1
