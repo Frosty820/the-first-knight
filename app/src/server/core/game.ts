@@ -6,7 +6,7 @@ import { redis } from '@devvit/web/server';
 import type { Card, Knight, Outcome, YesterdayResult } from '../../shared/api';
 import { cards, bosses, variants } from '../content/content';
 
-const DAY_MS = 60 * 1000; // TEST ONLY: 1-minute days. Revert to 24*60*60*1000 before upload.
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 export const defaultKnight = (): Knight => ({
   name: 'Sir Snoo',
