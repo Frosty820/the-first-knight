@@ -12,10 +12,10 @@ export const defaultKnight = (): Knight => ({
   name: 'Sir Snoo',
   run: 1,
   dayBorn: 1,
-  hp: 20,
-  gold: 10,
-  str: 3,
-  luck: 3,
+  hp: 10, // a life pool, not a stat — at 0 the knight dies
+  gold: 0,
+  str: 0,
+  luck: 0,
   honour: 0,
   courage: 0,
 });
