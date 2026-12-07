@@ -6,13 +6,22 @@ import type { Choice, TodayResponse } from '../shared/api';
 
 // Small print under each choice button: the trade-offs, visible BEFORE you
 // vote. The big label stays clean; the consequences live here.
+const statNames: Record<string, string> = {
+  str: 'strength',
+  luck: 'luck',
+  honour: 'honour',
+  courage: 'courage',
+  hp: 'HP',
+  gold: 'gold',
+};
+
 const effectHint = (choice: Choice): string => {
   const parts: string[] = [];
   if (choice.requiresGold) parts.push(`needs ${choice.requiresGold}g`);
   for (const [stat, value] of Object.entries(choice.effects ?? {})) {
-    if (value) parts.push(`${value > 0 ? '+' : ''}${value} ${stat}`);
+    if (value) parts.push(`${value > 0 ? '+' : ''}${value} ${statNames[stat] ?? stat}`);
   }
-  if (choice.check) parts.push(`risky · ${choice.check.stat} check`);
+  if (choice.check) parts.push(`🎲 risky — ${statNames[choice.check.stat] ?? choice.check.stat} decides`);
   return parts.join(' · ');
 };
 
